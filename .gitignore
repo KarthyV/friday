@@ -1,0 +1,28 @@
+# Env files
+.env
+.env.*
+
+# History files
+.history/
+
+# Python cache & virtualenvs
+__pycache__/
+*.py[cod]
+*$py.class
+.ipynb_checkpoints/
+.venv/
+venv/
+ENV/
+env/
+.pytest_cache/
+
+# Node/JS (in case frontend is added later)
+node_modules/
+.next/
+dist/
+build/
+.cache/
+
+# OS files
+.DS_Store
+Thumbs.db
