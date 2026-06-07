@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.api.routes import chat_router, document_router, auth_router, user_router
+from app.api.routes import chat_router, document_router, auth_router, user_router, voice_transcribe_router
 from app.core.config import settings
 from contextlib import asynccontextmanager
 from app.core.database import init_db, close_db
@@ -45,6 +45,11 @@ app.include_router(
 app.include_router(
     prefix="/api",
     router=user_router,
+)
+
+app.include_router(
+    prefix="/api",
+    router=voice_transcribe_router,
 )
 
 

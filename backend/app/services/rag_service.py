@@ -1,5 +1,7 @@
 from app.services.vector_db import pc_index
 from app.services.embedding_model import embedding_model
+from typing import Optional
+
 
 def retrieve_relevant_chunks(query: str, user_id: str, top_k: int = 5) -> str:
    query_embedding = embedding_model.encode(query).tolist()
@@ -15,9 +17,6 @@ def retrieve_relevant_chunks(query: str, user_id: str, top_k: int = 5) -> str:
 
    return " ".join(context_text)
 
-
-
-from typing import Optional
 
 def store_documents(chunks: list, user_id: str, document_id: str, message_id: Optional[str] = None, conversation_id: str = ""):
 

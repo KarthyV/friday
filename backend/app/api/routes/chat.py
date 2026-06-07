@@ -1,3 +1,4 @@
+from app.services.chat_service import chat_service
 from app.api.authenticate import get_current_user
 from app.agents.conversation_agent import create_conversation_agent
 from app.agents.state import AgentState
@@ -16,17 +17,7 @@ async def chat_endpoint(request: dict, user: dict = Depends(get_current_user)) -
         if not user_message or not user_conversation_id or not user_id:
             raise HTTPException(status_code=400, detail="Message, conversation_id, and user_id are required.")
         
-        initial_state: AgentState = {
-            "conversation_id": user_conversation_id,
-            "user_id": user_id,
-            "user_message": user_message,
-            "intent": "",
-            "context": "",
-            "response": "",
-            "message_ids": []
-        }
-        graph = create_conversation_agent()
-        result = await graph.ainvoke(initial_state)
+        result = await chat_service(user_message, user_conversation_id, user_id)
         return result
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -73,3 +64,37 @@ async def get_conversation_history(conversation_id: str, user: dict = Depends(ge
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@chat_router.get('/conversations')
+async def get_all_conversations(user: dict = Depends(get_current_user)) -> dict:
+    try:
+        conversations = await Conversation.find(
+            Conversation.user_id == user['user_id']
+        ).sort('-last_active').to_list()
+
+        return {
+            'status': 'success',
+            'conversations': [conv.model_dump(mode='json') for conv in conversations]
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+
+@chat_router.delete('/conversations/{conversation_id}')
+async def delete_conversations(conversation_id: str, user: dict = Depends(get_current_user)):
+    try:
+        conversation = await Conversation.get(conversation_id)
+        if not conversation:
+            raise HTTPException(status_code=404, detail="Conversation not found.")
+
+        if conversation.user_id != user['user_id']:
+            raise HTTPException(status_code=403, detail="Access denied.")
+        
+        await Message.find(Message.conversation_id == conversation_id).delete()
+        await conversation.delete()
+
+        return {'status': 'success'}    
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))    

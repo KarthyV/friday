@@ -1,13 +1,13 @@
 from app.models.conversation import Conversation
 from transformers import pipeline
 from app.agents.state import AgentState
-from app.models.message import Message
+from app.models.message import Message, MessageRole
 # from langchain_groq import ChatGroq
-from langchain_google_genai import ChatGoogleGenerativeAI
 from app.core.config import settings
 from langchain_core.messages import SystemMessage, HumanMessage
 from datetime import datetime
 from app.services.rag_service import retrieve_relevant_chunks
+from app.services.llm_service import chat_client
 
 classifier = pipeline('zero-shot-classification', model='facebook/bart-large-mnli')
 
@@ -17,13 +17,6 @@ classifier = pipeline('zero-shot-classification', model='facebook/bart-large-mnl
 #     temperature=0.7,
 #     max_tokens=100
 # )
-
-chat_client = ChatGoogleGenerativeAI(
-    model="gemini-2.5-flash-lite",
-    api_key=settings.GEMINI_API_KEY,
-    temperature=0.7,
-    max_tokens=1000
-)
 
 def detect_intent(state: AgentState) -> AgentState:
    result = classifier(state["user_message"], candidate_labels=['document_query', 'general_chat', 'memory_recall'])
@@ -51,7 +44,7 @@ async def retrieve_context(state: AgentState) -> AgentState:
 
 async def generate_response(state: AgentState) -> AgentState:
     system_prompt = f"""You are a helpful assistant named friday. And you are talking to a user. Based on the user's message, your intent, and the conversation context, generate an appropriate response.
-The user has the following intent: {state['intent']}.
+    The user has the following intent: {state['intent']}.
 
 Use the following context to generate a response:
 {state['context']}
@@ -90,6 +83,42 @@ async def save_response(state: AgentState) -> AgentState:
     conversation = await Conversation.get(state["conversation_id"])
     conversation.message_ids.extend([str(new_user_message.id), str(assistant_message.id)])
     conversation.last_active = datetime.utcnow()
+
+    # Automatically generate conversation title if it is missing or empty
+    if not conversation.title:
+        try:
+            # Query the first user and assistant messages for this conversation
+            first_user_msg = await Message.find(
+                Message.conversation_id == state["conversation_id"],
+                Message.role == MessageRole.USER
+            ).sort("+created_at").first_or_none()
+            
+            first_assistant_msg = await Message.find(
+                Message.conversation_id == state["conversation_id"],
+                Message.role == MessageRole.ASSISTANT
+            ).sort("+created_at").first_or_none()
+            
+            if first_user_msg and first_assistant_msg:
+                title_prompt = (
+                    "You are an AI assistant. Your task is to generate a concise and relevant title "
+                    "for a chat conversation based on the first user message and the first assistant response. "
+                    "The title should be brief (maximum of 5-6 words), descriptive, and engaging. "
+                    "Do NOT use markdown, formatting, quotes, or any prefix/suffix. Return ONLY the plain text title."
+                )
+                input_text = f"First User Message: {first_user_msg.content}\nFirst Assistant Response: {first_assistant_msg.content}"
+                
+                title_response = await chat_client.ainvoke([
+                    SystemMessage(content=title_prompt),
+                    HumanMessage(content=input_text)
+                ])
+                
+                generated_title = title_response.content.strip().strip('"\'')
+                if generated_title:
+                    conversation.title = generated_title
+        except Exception as e:
+            # Log the error, but ensure response saving doesn't crash
+            print(f"Error generating title for conversation {state['conversation_id']}: {e}")
+
     await conversation.save()
 
     state["message_ids"].extend([
