@@ -1,21 +1,36 @@
+from app.services.embedding_model import reranker_model
 from app.services.vector_db import pc_index
 from app.services.embedding_model import embedding_model
 from typing import Optional
 
 
-def retrieve_relevant_chunks(query: str, user_id: str, top_k: int = 5) -> str:
+async def apply_reranking(query:str, matches: list[dict]) -> list[dict]:
+    pairs = [[query, match.metadata['text']] for match in matches]
+    scores = reranker_model.predict(pairs)
+
+    scored_chunks = list(zip(scores, matches))
+
+    scored_chunks.sort(key=lambda x: x[0], reverse=True)
+
+    top_chunks = scored_chunks[:5]
+
+    return top_chunks
+
+async def retrieve_relevant_chunks(query: str, user_id: str, top_k: int = 5) -> str:
    query_embedding = embedding_model.encode(query).tolist()
 
    query_results = pc_index.query(
     vector = query_embedding,
-    top_k = top_k,
+    top_k = 10, # Implementing reranking of RAG context
     namespace=str(user_id),
     include_metadata=True
    )
 
-   context_text = [match.metadata['text'] for match in query_results.matches if 'text' in match.metadata]
+   results = await apply_reranking(query=query, matches=query_results.matches)
 
-   return " ".join(context_text)
+   context_text = [match.metadata['text'] for score, match in results if 'text' in match.metadata]
+
+   return "\n".join(context_text)
 
 
 def store_documents(chunks: list, user_id: str, document_id: str, message_id: Optional[str] = None, conversation_id: str = ""):
