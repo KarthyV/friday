@@ -1,4 +1,5 @@
-from typing import TypedDict
+import operator
+from typing import Annotated, TypedDict
 
 class AgentState(TypedDict):
     conversation_id: str
@@ -7,4 +8,4 @@ class AgentState(TypedDict):
     intent: str
     context: str
     response: str
-    message_ids: list[str]
+    message_ids: Annotated[list[str], operator.add]

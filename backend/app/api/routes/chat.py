@@ -5,6 +5,7 @@ from app.agents.state import AgentState
 from fastapi import APIRouter, HTTPException, Depends
 from app.models.conversation import Conversation
 from app.models.message import Message
+from app.utils.guardrails import GuardrailViolation
 
 chat_router = APIRouter()
 
@@ -19,6 +20,8 @@ async def chat_endpoint(request: dict, user: dict = Depends(get_current_user)) -
         
         result = await chat_service(user_message, user_conversation_id, user_id)
         return result
+    except GuardrailViolation as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

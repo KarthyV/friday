@@ -8,6 +8,7 @@ from langchain_core.messages import SystemMessage, HumanMessage
 from datetime import datetime
 from app.services.rag_service import retrieve_relevant_chunks
 from app.services.llm_service import chat_client
+from app.utils.guardrails import validate_input, build_guarded_prompt, validate_output
 
 classifier = pipeline('zero-shot-classification', model='facebook/bart-large-mnli')
 
@@ -18,13 +19,16 @@ classifier = pipeline('zero-shot-classification', model='facebook/bart-large-mnl
 #     max_tokens=100
 # )
 
-def detect_intent(state: AgentState) -> AgentState:
+def apply_input_guardrail(state: AgentState) -> dict:
+    return {"user_message": validate_input(state["user_message"])}
+
+
+def detect_intent(state: AgentState) -> dict:
    result = classifier(state["user_message"], candidate_labels=['document_query', 'general_chat', 'memory_recall'])
-   state['intent'] = result['labels'][0]
-   return state
+   return {"intent": result['labels'][0]}
 
 
-async def retrieve_context(state: AgentState) -> AgentState:
+async def retrieve_context(state: AgentState) -> dict:
     retrieved_context = ""
     if state['intent'] == 'document_query':
         retrieved_context = retrieve_relevant_chunks(
@@ -34,16 +38,16 @@ async def retrieve_context(state: AgentState) -> AgentState:
 
     last_few_messages = await Message.find(Message.conversation_id == state["conversation_id"]).sort("-created_at").limit(5).to_list()
     chat_history = "\n".join([f"{msg.role.value}: {msg.content}" for msg in last_few_messages])
-    
-    if retrieved_context:
-        state['context'] = f"Retrieved Document Context:\n{retrieved_context}\n\nChat History:\n{chat_history}"
-    else:
-        state['context'] = f"Chat History:\n{chat_history}"
-        
-    return state
 
-async def generate_response(state: AgentState) -> AgentState:
-    system_prompt = f"""You are a helpful assistant named friday. And you are talking to a user. Based on the user's message, your intent, and the conversation context, generate an appropriate response.
+    if retrieved_context:
+        context = f"Retrieved Document Context:\n{retrieved_context}\n\nChat History:\n{chat_history}"
+    else:
+        context = f"Chat History:\n{chat_history}"
+
+    return {"context": context}
+
+async def generate_response(state: AgentState) -> dict:
+    base_prompt = f"""You are a helpful assistant named friday. And you are talking to a user. Based on the user's message, your intent, and the conversation context, generate an appropriate response.
     The user has the following intent: {state['intent']}.
 
 Use the following context to generate a response:
@@ -51,16 +55,20 @@ Use the following context to generate a response:
 
 Your response should be relevant to the last 5 messages of the user, and should be helpful and informative. If the user's message is a question, try to answer it based on the context. If it's a general chat, respond in a friendly manner. If it's a document query, try to provide information related to the document mentioned in the context.
 """
+    system_prompt = build_guarded_prompt(base_prompt)
     human_prompt = state["user_message"]
-    
+
     response = await chat_client.ainvoke([
         SystemMessage(content=system_prompt),
         HumanMessage(content=human_prompt)
     ])
-    state['response'] = response.content
-    return state
+    return {"response": response.content}
 
-async def save_response(state: AgentState) -> AgentState:
+
+def apply_output_guardrail(state: AgentState) -> dict:
+    return {"response": validate_output(state["response"])}
+
+async def save_response(state: AgentState) -> dict:
     # Create and insert user message
     new_user_message = Message(
         role="user",
@@ -121,9 +129,4 @@ async def save_response(state: AgentState) -> AgentState:
 
     await conversation.save()
 
-    state["message_ids"].extend([
-      str(new_user_message.id),
-      str(assistant_message.id)
-    ])
-
-    return state
+    return {"message_ids": [str(new_user_message.id), str(assistant_message.id)]}
