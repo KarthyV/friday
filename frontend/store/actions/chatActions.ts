@@ -116,12 +116,39 @@ export function sendMessageAction(
       };
       dispatch({ type: CHAT_ADD_MESSAGE, payload: assistantMsg });
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Failed to send message.';
+      const message = extractErrorMessage(err, 'Failed to send message.');
       dispatch({ type: CHAT_SET_ERROR, payload: message });
+
+      // Surface the failure inline in the conversation (e.g. a guardrail rejection)
+      // instead of silently leaving the user's message with no reply.
+      dispatch({
+        type: CHAT_ADD_MESSAGE,
+        payload: {
+          id: `system-${Date.now()}`,
+          role: 'system',
+          content: message,
+          conversation_id: conversationId,
+          token_count: 0,
+          created_at: new Date().toISOString(),
+        },
+      });
     } finally {
       dispatch({ type: CHAT_SET_LOADING, payload: false });
     }
   };
+}
+
+function extractErrorMessage(err: unknown, fallback: string): string {
+  if (isAxiosError(err)) {
+    const detail = err.response?.data?.detail;
+    if (typeof detail === 'string') return detail;
+  }
+  if (err instanceof Error) return err.message;
+  return fallback;
+}
+
+function isAxiosError(err: unknown): err is { response?: { data?: { detail?: unknown } } } {
+  return typeof err === 'object' && err !== null && 'isAxiosError' in err;
 }
 
 // Delete a conversation

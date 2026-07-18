@@ -97,9 +97,9 @@ export default function ChatInput({ conversationId, onSend }: ChatInputProps) {
           />
 
           {/* Voice input */}
-          <div style={{ flexShrink: 0, paddingBottom: '2px' }}>
+          {/* <div style={{ flexShrink: 0, paddingBottom: '2px' }}>
             <VoiceInput conversationId={conversationId} />
-          </div>
+          </div> */}
 
           {/* Send button */}
           <button
