@@ -4,6 +4,9 @@ from app.api.routes import chat_router, document_router, auth_router, user_route
 from app.core.config import settings
 from contextlib import asynccontextmanager
 from app.core.database import init_db, close_db
+from app.core.logging import configure_logging
+
+configure_logging()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):

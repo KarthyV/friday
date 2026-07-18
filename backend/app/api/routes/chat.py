@@ -6,6 +6,9 @@ from fastapi import APIRouter, HTTPException, Depends
 from app.models.conversation import Conversation
 from app.models.message import Message
 from app.utils.guardrails import GuardrailViolation
+from app.core.logging import get_logger
+
+logger = get_logger(__name__)
 
 chat_router = APIRouter()
 
@@ -17,10 +20,16 @@ async def chat_endpoint(request: dict, user: dict = Depends(get_current_user)) -
         user_id = user["user_id"]
         if not user_message or not user_conversation_id or not user_id:
             raise HTTPException(status_code=400, detail="Message, conversation_id, and user_id are required.")
-        
+
         result = await chat_service(user_message, user_conversation_id, user_id)
         return result
     except GuardrailViolation as e:
+        logger.warning(
+            "guardrail.request_rejected",
+            reason=e.reason,
+            conversation_id=user_conversation_id,
+            user_id=user_id,
+        )
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

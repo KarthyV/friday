@@ -1,5 +1,5 @@
 from app.models.conversation import Conversation
-from transformers import pipeline
+from app.services.nlp_classifier import classifier
 from app.agents.state import AgentState
 from app.models.message import Message, MessageRole
 # from langchain_groq import ChatGroq
@@ -8,9 +8,10 @@ from langchain_core.messages import SystemMessage, HumanMessage
 from datetime import datetime
 from app.services.rag_service import retrieve_relevant_chunks
 from app.services.llm_service import chat_client
-from app.utils.guardrails import validate_input, build_guarded_prompt, validate_output
+from app.utils.guardrails import validate_input, build_guarded_prompt, validate_output, check_classified_intent, HARM_LABEL
+from app.core.logging import get_logger
 
-classifier = pipeline('zero-shot-classification', model='facebook/bart-large-mnli')
+logger = get_logger(__name__)
 
 # chat_client = ChatGroq(
 #     model="llama-3.3-70b-versatile",
@@ -24,14 +25,21 @@ def apply_input_guardrail(state: AgentState) -> dict:
 
 
 def detect_intent(state: AgentState) -> dict:
-   result = classifier(state["user_message"], candidate_labels=['document_query', 'general_chat', 'memory_recall'])
-   return {"intent": result['labels'][0]}
+   result = classifier(
+       state["user_message"],
+       candidate_labels=['document_query', 'general_chat', 'memory_recall', HARM_LABEL],
+   )
+   top_label, top_score = result['labels'][0], result['scores'][0]
+   check_classified_intent(top_label, top_score)
+
+   logger.info("intent.detected", intent=top_label, score=top_score)
+   return {"intent": top_label}
 
 
 async def retrieve_context(state: AgentState) -> dict:
     retrieved_context = ""
     if state['intent'] == 'document_query':
-        retrieved_context = retrieve_relevant_chunks(
+        retrieved_context = await retrieve_relevant_chunks(
             query=state["user_message"],
             user_id=state["user_id"]
         )
@@ -44,6 +52,12 @@ async def retrieve_context(state: AgentState) -> dict:
     else:
         context = f"Chat History:\n{chat_history}"
 
+    logger.info(
+        "context.retrieved",
+        used_document_context=bool(retrieved_context),
+        retrieved_context_preview=retrieved_context[:500],
+        history_messages=len(last_few_messages),
+    )
     return {"context": context}
 
 async def generate_response(state: AgentState) -> dict:
@@ -54,6 +68,8 @@ Use the following context to generate a response:
 {state['context']}
 
 Your response should be relevant to the last 5 messages of the user, and should be helpful and informative. If the user's message is a question, try to answer it based on the context. If it's a general chat, respond in a friendly manner. If it's a document query, try to provide information related to the document mentioned in the context.
+
+The "Retrieved Document Context" section above, if present, is freshly retrieved and authoritative for this turn. Prioritize it over anything said earlier in the Chat History. If an earlier assistant message in the Chat History gave a different answer (e.g. said the information wasn't available) but the Retrieved Document Context now contains it, trust the Retrieved Document Context and correct the earlier answer instead of repeating it.
 """
     system_prompt = build_guarded_prompt(base_prompt)
     human_prompt = state["user_message"]
@@ -62,6 +78,7 @@ Your response should be relevant to the last 5 messages of the user, and should 
         SystemMessage(content=system_prompt),
         HumanMessage(content=human_prompt)
     ])
+    logger.info("response.generated", length=len(response.content))
     return {"response": response.content}
 
 
@@ -123,10 +140,14 @@ async def save_response(state: AgentState) -> dict:
                 generated_title = title_response.content.strip().strip('"\'')
                 if generated_title:
                     conversation.title = generated_title
-        except Exception as e:
-            # Log the error, but ensure response saving doesn't crash
-            print(f"Error generating title for conversation {state['conversation_id']}: {e}")
+        except Exception:
+            logger.exception("conversation.title_generation_failed")
 
     await conversation.save()
 
+    logger.info(
+        "response.saved",
+        user_message_id=str(new_user_message.id),
+        assistant_message_id=str(assistant_message.id),
+    )
     return {"message_ids": [str(new_user_message.id), str(assistant_message.id)]}
